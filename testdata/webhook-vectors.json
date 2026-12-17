@@ -1,0 +1,20 @@
+{
+  "description": "Shared Kliques webhook v1 signature vectors",
+  "secret": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+  "key_id": "whkey_test",
+  "event": {
+    "event_id": "evt_123",
+    "event_type": "job.completed",
+    "event_version": "1",
+    "account_id": "acct_123",
+    "job_id": "00000000-0000-4000-8000-000000000123",
+    "result_id": null,
+    "state": "completed",
+    "result_available": true,
+    "result_expires_at": "2026-12-16T04:30:00Z",
+    "occurred_at": "2026-12-15T04:30:00Z"
+  },
+  "body": "{\"event_id\":\"evt_123\",\"event_type\":\"job.completed\",\"event_version\":\"1\",\"account_id\":\"acct_123\",\"job_id\":\"00000000-0000-4000-8000-000000000123\",\"result_id\":null,\"state\":\"completed\",\"result_available\":true,\"result_expires_at\":\"2026-12-16T04:30:00Z\",\"occurred_at\":\"2026-12-15T04:30:00Z\"}",
+  "timestamp": "1797309000",
+  "signature": "G9nG/90LXz/HQH/YieXlo5Tl+F+9qExn90KU4u2yhG4="
+}
