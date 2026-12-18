@@ -1,0 +1,211 @@
+{
+  "contract": {
+    "schema_version": "4.0",
+    "operation_manifest_version": 1,
+    "limits": {
+      "max_attachments": 4,
+      "max_ciphertext_bytes_per_preparation": 41943040,
+      "max_decoded_bytes_per_attachment": 10485760,
+      "max_pixels": 40000000,
+      "max_dimension": 8192,
+      "mime_types": ["image/jpeg", "image/png", "image/webp"]
+    }
+  },
+  "valid": [
+    {
+      "name": "single-image-chat",
+      "target_generation": {
+        "target_generation_version": 1,
+        "bridge_id": "31111111-1111-4111-8111-111111111111",
+        "runtime_instance_id": "runtime-b",
+        "adapter_type": "lm_studio",
+        "adapter_capability_version": 1,
+        "runtime_model_id": "gemma-3-4b-it",
+        "capability_restart_generation": "32222222-2222-4222-8222-222222222222",
+        "capability_report_revision": 12,
+        "configuration_revision": "lm-studio:gemma-3-4b-it:12",
+        "operation": "image-chat"
+      },
+      "clear_manifest": {
+        "schema_version": "4.0",
+        "operation_manifest_version": 1,
+        "task": "chat",
+        "operation": "image-chat",
+        "input_modalities": ["text", "image"],
+        "output_modalities": ["text"],
+        "required_capabilities": ["textInput", "imageInput", "textOutput"],
+        "context_requires_image": true,
+        "attachments": [
+          {
+            "attachment_id": "11111111-1111-4111-8111-111111111111",
+            "ordinal": 0,
+            "mime_type": "image/jpeg",
+            "ciphertext_bytes": 2048,
+            "decoded_bytes": 2000,
+            "width": 1024,
+            "height": 768,
+            "ciphertext_sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "recipient_set_hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ]
+      },
+      "protected_attachment": {
+        "attachment_id": "11111111-1111-4111-8111-111111111111",
+        "ordinal": 0,
+        "plaintext_sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "blob_nonce": "AAAAAAAAAAAAAAAA"
+      }
+    },
+    {
+      "name": "four-image-chat",
+      "clear_manifest": {
+        "schema_version": "4.0",
+        "operation_manifest_version": 1,
+        "task": "chat",
+        "operation": "image-chat",
+        "input_modalities": ["text", "image"],
+        "output_modalities": ["text"],
+        "required_capabilities": ["textInput", "imageInput", "textOutput"],
+        "context_requires_image": true,
+        "attachments": [
+          {
+            "attachment_id": "21111111-1111-4111-8111-111111111111",
+            "ordinal": 0,
+            "mime_type": "image/jpeg",
+            "ciphertext_bytes": 2048,
+            "decoded_bytes": 2000,
+            "width": 1024,
+            "height": 768,
+            "ciphertext_sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "recipient_set_hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          },
+          {
+            "attachment_id": "22222222-2222-4222-8222-222222222222",
+            "ordinal": 1,
+            "mime_type": "image/png",
+            "ciphertext_bytes": 4096,
+            "decoded_bytes": 4000,
+            "width": 1600,
+            "height": 1200,
+            "ciphertext_sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "recipient_set_hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          },
+          {
+            "attachment_id": "23333333-3333-4333-8333-333333333333",
+            "ordinal": 2,
+            "mime_type": "image/webp",
+            "ciphertext_bytes": 8192,
+            "decoded_bytes": 8000,
+            "width": 2048,
+            "height": 1536,
+            "ciphertext_sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "recipient_set_hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          },
+          {
+            "attachment_id": "24444444-4444-4444-8444-444444444444",
+            "ordinal": 3,
+            "mime_type": "image/jpeg",
+            "ciphertext_bytes": 16384,
+            "decoded_bytes": 16000,
+            "width": 4096,
+            "height": 2048,
+            "ciphertext_sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "recipient_set_hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "schema-3-retired",
+      "path": ["schema_version"],
+      "value": "3.0",
+      "error": "unsupported_media_schema"
+    },
+    {
+      "name": "manifest-version-float",
+      "path": ["operation_manifest_version"],
+      "value": 1.0,
+      "error": "unsupported_media_schema"
+    },
+    {
+      "name": "ordinal-float",
+      "path": ["attachments", 0, "ordinal"],
+      "value": 0.0,
+      "error": "attachment_ordinal_invalid"
+    },
+    {
+      "name": "too-many-images",
+      "path": ["attachments"],
+      "append": true,
+      "value": {
+        "attachment_id": "25555555-5555-4555-8555-555555555555",
+        "ordinal": 4,
+        "mime_type": "image/jpeg",
+        "ciphertext_bytes": 10,
+        "decoded_bytes": 9,
+        "width": 1,
+        "height": 1,
+        "ciphertext_sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "recipient_set_hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "error": "attachment_count_exceeded"
+    },
+    {
+      "name": "noncontiguous-ordinals",
+      "path": ["attachments", 0, "ordinal"],
+      "value": 1,
+      "error": "attachment_ordinal_invalid"
+    },
+    {
+      "name": "unsupported-mime",
+      "path": ["attachments", 0, "mime_type"],
+      "value": "image/gif",
+      "error": "attachment_type_unsupported"
+    },
+    {
+      "name": "decoded-image-too-large",
+      "path": ["attachments", 0, "decoded_bytes"],
+      "value": 10485761,
+      "error": "attachment_limit_exceeded"
+    },
+    {
+      "name": "dimension-too-large",
+      "path": ["attachments", 0, "width"],
+      "value": 8193,
+      "error": "attachment_limit_exceeded"
+    },
+    {
+      "name": "pixels-too-large",
+      "path": ["attachments", 0, "width"],
+      "value": 8000,
+      "also": [{"path": ["attachments", 0, "height"], "value": 6000}],
+      "error": "attachment_limit_exceeded"
+    },
+    {
+      "name": "wrong-operation",
+      "path": ["operation"],
+      "value": "vision",
+      "error": "unsupported_operation"
+    },
+    {
+      "name": "partial-capability-set",
+      "path": ["required_capabilities"],
+      "value": ["imageInput"],
+      "error": "required_capabilities_invalid"
+    },
+    {
+      "name": "unknown-field",
+      "path": ["runtime_hint"],
+      "value": "any-vision-runtime",
+      "error": "manifest_field_unsupported"
+    },
+    {
+      "name": "context-not-image-required",
+      "path": ["context_requires_image"],
+      "value": false,
+      "error": "context_requirement_invalid"
+    }
+  ]
+}

@@ -1,10 +1,15 @@
-# Minimal Go console app
+---
+title: Minimal Go console app
+description: A runnable Go example using the published Kliques Go SDK module
+---
+
+## Overview
 
 This runnable example uses the public Go SDK to create a protected Caller identity, select an eligible text Bridge, encrypt and submit a chat job, poll for a result, and decrypt it. It also supports status, result recovery, and cancellation by job ID. It deliberately does not submit any job during `init`, `capabilities`, `status`, `result`, or `cancel`.
 
 ## 1. Set up Go and a project
 
-Use Go **1.26.12 or compatible** (`go.mod` currently declares `go 1.26.12`). The module is `github.com/kliques/kliques-go`; its `go.mod` does not declare a module release version. Use `go get github.com/kliques/kliques-go@latest` for the latest published module, or replace `latest` with a release you have verified. The module is a repository-root Go module; this checkout can run the example directly without a separate `go.mod`.
+Use Go **1.26.12 or compatible** (`go.mod` currently declares `go 1.26.12`). The module is [github.com/kliques/kliques-go@v0.0.1](https://pkg.go.dev/github.com/kliques/kliques-go@v0.0.1). Install it with `go get github.com/kliques/kliques-go@v0.0.1`, or choose another release you have verified. The module is a repository-root Go module; this checkout can run the example directly without a separate `go.mod`.
 
 From this repository:
 
@@ -22,7 +27,7 @@ mkdir -p "$HOME/kliques-minimal"
 cp examples/minimal/main.go "$HOME/kliques-minimal/main.go"
 cd "$HOME/kliques-minimal"
 go mod init example.com/kliques-minimal
-go get github.com/kliques/kliques-go@latest
+go get github.com/kliques/kliques-go@v0.0.1
 go mod tidy
 go run . help
 ```
@@ -37,7 +42,7 @@ import (
 )
 ```
 
-`go get` may fail if the module is not yet published or accessible to your environment; use a checkout with the module already available to validate locally. There are no local replacement directives in the copied program; do not use a checkout-only `replace` in a distributable project. The example itself does not require a separate go.mod inside `examples/minimal`.
+If your environment cannot access the Go proxy, use a checkout with the module already available to validate locally. There are no local replacement directives in the copied program; do not use a checkout-only `replace` in a distributable project. The example itself does not require a separate go.mod inside `examples/minimal`.
 
 ## 2. Configure credentials and a protected store
 

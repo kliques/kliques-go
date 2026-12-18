@@ -128,38 +128,43 @@ type JobPreparationCallerIdentity struct {
 }
 
 type JobPreparationRequest struct {
-	SubmissionID       string                        `json:"submission_id"`
-	ConversationHandle string                        `json:"conversation_handle,omitempty"`
-	CallerIdentity     *JobPreparationCallerIdentity `json:"caller_identity,omitempty"`
-	ContentKeyID       string                        `json:"content_key_id"`
-	ContentPublicKey   string                        `json:"content_public_key"`
-	Requirements       JobRequirements               `json:"requirements"`
+	SubmissionID         string                        `json:"submission_id"`
+	ConversationHandle   string                        `json:"conversation_handle,omitempty"`
+	CallerIdentity       *JobPreparationCallerIdentity `json:"caller_identity,omitempty"`
+	ContentKeyID         string                        `json:"content_key_id"`
+	ContentPublicKey     string                        `json:"content_public_key"`
+	Requirements         JobRequirements               `json:"requirements"`
+	ImageRoutingManifest *ImageManifest                `json:"image_routing_manifest,omitempty"`
 }
 
 type JobPreparation struct {
-	SchemaVersion         string `json:"schema_version"`
-	DeploymentID          string `json:"deployment_id"`
-	AccountID             string `json:"account_id"`
-	ConversationID        string `json:"conversation_id"`
-	PreparationID         string `json:"preparation_id"`
-	PromptMessageID       string `json:"prompt_message_id"`
-	CompletionMessageID   string `json:"completion_message_id"`
-	PromptSequence        int    `json:"prompt_sequence"`
-	CompletionSequence    int    `json:"completion_sequence"`
-	ExpectedPriorHead     string `json:"expected_prior_head"`
-	BridgeID              string `json:"bridge_id"`
-	SignedRecord          string `json:"signed_record"`
-	SignedRecordSignature string `json:"signed_record_signature"`
+	SchemaVersion         string                 `json:"schema_version"`
+	DeploymentID          string                 `json:"deployment_id"`
+	AccountID             string                 `json:"account_id"`
+	ConversationID        string                 `json:"conversation_id"`
+	PreparationID         string                 `json:"preparation_id"`
+	PromptMessageID       string                 `json:"prompt_message_id"`
+	CompletionMessageID   string                 `json:"completion_message_id"`
+	PromptSequence        int                    `json:"prompt_sequence"`
+	CompletionSequence    int                    `json:"completion_sequence"`
+	ExpectedPriorHead     string                 `json:"expected_prior_head"`
+	BridgeID              string                 `json:"bridge_id"`
+	SignedRecord          string                 `json:"signed_record"`
+	SignedRecordSignature string                 `json:"signed_record_signature"`
+	Recipients            []PreparationRecipient `json:"recipients,omitempty"`
 }
 
 type EncryptedSubmissionInput struct {
-	SubmissionID       string
-	ConversationHandle string
-	CallerKeyID        string
-	Content            string
-	Instructions       *string
-	MaxOutputTokens    int
-	Requirements       JobRequirements
+	SubmissionID          string
+	ConversationHandle    string
+	CallerKeyID           string
+	Content               string
+	Instructions          *string
+	MaxOutputTokens       int
+	Requirements          JobRequirements
+	ImageRoutingManifest  *ImageManifest
+	ProtectedImageBinding *ProtectedImageBinding
+	ImageRecipients       []string
 }
 
 type EncryptedSubmissionOutput struct{ Envelope EncryptedEnvelope }
@@ -196,6 +201,7 @@ type SubmitOptions struct {
 }
 
 type PlaintextSubmission struct {
+	Images              []ImageInput
 	Content             string
 	Requirements        JobRequirements
 	SubmissionID        string

@@ -29,7 +29,11 @@ func (r ResolverClient) Resolve(ctx context.Context, input client.EncryptedSubmi
 	if err != nil {
 		return client.Capability{}, err
 	}
-	return SelectCapability(row.Capabilities, r.BridgeID, r.Operation)
+	operation := r.Operation
+	if input.Requirements.Operation != "" {
+		operation = input.Requirements.Operation
+	}
+	return SelectCapability(row.Capabilities, r.BridgeID, operation)
 }
 func (r ResolverClient) Prepare(ctx context.Context, input client.JobPreparationRequest) (client.JobPreparation, error) {
 	return r.Client.PrepareSubmission(ctx, input)
@@ -40,14 +44,14 @@ func SelectCapability(values []client.Capability, bridgeID, operation string) (c
 	}
 	eligible := []client.Capability{}
 	for _, v := range values {
-		if v.Operation == operation && v.JobProtocolVersion == SchemaVersion && v.SignedRecord != "" && v.SignedRecordSignature != "" && contains(v.InputModalities, "text") && contains(v.OutputModalities, "text") && v.BridgeID != "" && (bridgeID == "" || bridgeID == v.BridgeID) {
+		if v.Operation == operation && (operation != "image-chat" || contains(v.InputModalities, "image")) && v.JobProtocolVersion == SchemaVersion && v.SignedRecord != "" && v.SignedRecordSignature != "" && contains(v.InputModalities, "text") && contains(v.OutputModalities, "text") && v.BridgeID != "" && (bridgeID == "" || bridgeID == v.BridgeID) {
 			eligible = append(eligible, v)
 		}
 	}
 	if len(eligible) == 0 {
-		return client.Capability{}, errors.New("no active text Bridge matches the requested capability")
+		return client.Capability{}, errors.New("no active Bridge matches the requested capability")
 	}
-	if len(eligible) > 1 && bridgeID == "" {
+	if len(eligible) > 1 && bridgeID == "" && operation != "image-chat" {
 		return client.Capability{}, errors.New("specify bridge ID because multiple text Bridges are active")
 	}
 	return eligible[0], nil
@@ -75,14 +79,17 @@ func (c *Caller) Identity() client.CallerIdentity { return c.identity.PublicIden
 func (*Caller) GenerationPolicy() string          { return "bridge" }
 
 type storedSubmission struct {
-	Version        string                 `json:"version"`
-	IntentHash     string                 `json:"intent_hash"`
-	ContentPrivate string                 `json:"content_private"`
-	ContentPublic  string                 `json:"content_public"`
-	Preparation    *client.JobPreparation `json:"preparation,omitempty"`
-	Records        []RecipientRecord      `json:"records,omitempty"`
-	PromptHead     string                 `json:"prompt_head,omitempty"`
-	Ciphertext     string                 `json:"ciphertext,omitempty"`
+	Version           string                 `json:"version"`
+	IntentHash        string                 `json:"intent_hash"`
+	ContentPrivate    string                 `json:"content_private"`
+	ContentPublic     string                 `json:"content_public"`
+	Preparation       *client.JobPreparation `json:"preparation,omitempty"`
+	Records           []RecipientRecord      `json:"records,omitempty"`
+	PromptHead        string                 `json:"prompt_head,omitempty"`
+	Ciphertext        string                 `json:"ciphertext,omitempty"`
+	ImageManifestHash string                 `json:"image_manifest_hash,omitempty"`
+	ImageBindingHash  string                 `json:"image_binding_hash,omitempty"`
+	ImageChat         bool                   `json:"image_chat,omitempty"`
 }
 type storedConversation struct {
 	Version               string `json:"version"`
@@ -94,6 +101,7 @@ type storedConversation struct {
 	BridgeID              string `json:"bridge_id"`
 	SignedRecord          string `json:"signed_record"`
 	SignedRecordSignature string `json:"signed_record_signature"`
+	ImageChat             bool   `json:"image_chat,omitempty"`
 }
 
 func (c *Caller) EncryptSubmission(ctx context.Context, input client.EncryptedSubmissionInput) (client.EncryptedSubmissionOutput, error) {
@@ -145,6 +153,21 @@ func (c *Caller) EncryptSubmission(ctx context.Context, input client.EncryptedSu
 		return client.EncryptedSubmissionOutput{}, errors.New("this submission ID is bound to different schema-4 intent")
 	}
 	if found && state.Ciphertext != "" {
+		if input.ProtectedImageBinding != nil {
+			h, e := HashJSON(input.ProtectedImageBinding)
+			if e != nil || h != state.ImageBindingHash {
+				return client.EncryptedSubmissionOutput{}, errors.New("attachment_binding_invalid")
+			}
+		}
+		if input.ImageRoutingManifest != nil {
+			h, e := imageHash(*input.ImageRoutingManifest)
+			if e != nil || h != state.ImageManifestHash {
+				return client.EncryptedSubmissionOutput{}, errors.New("attachment_binding_invalid")
+			}
+			if input.ProtectedImageBinding == nil || input.ProtectedImageBinding.ClearManifestSHA256 != h {
+				return client.EncryptedSubmissionOutput{}, errors.New("attachment_binding_invalid")
+			}
+		}
 		return client.EncryptedSubmissionOutput{Envelope: envelope(state.Ciphertext)}, nil
 	}
 	if !found {
@@ -167,7 +190,7 @@ func (c *Caller) EncryptSubmission(ctx context.Context, input client.EncryptedSu
 	}
 	var bridge *client.Capability
 	requirements := input.Requirements
-	if prior == nil {
+	if prior == nil && (state.Preparation == nil || input.ImageRoutingManifest == nil) {
 		b, e := c.resolver.Resolve(ctx, input)
 		if e != nil {
 			return client.EncryptedSubmissionOutput{}, e
@@ -176,17 +199,20 @@ func (c *Caller) EncryptSubmission(ctx context.Context, input client.EncryptedSu
 		if b.JobProtocolVersion != SchemaVersion || b.SignedRecord == "" || b.SignedRecordSignature == "" {
 			return client.EncryptedSubmissionOutput{}, errors.New("the selected Bridge does not expose a signed schema-4 identity")
 		}
-		requirements.TargetBridgeID = b.BridgeID
+		if requirements.Operation != "image-chat" || requirements.TargetBridgeID != "" {
+			requirements.TargetBridgeID = b.BridgeID
+		}
 	}
 	prep := state.Preparation
 	if prep == nil {
 		p, e := c.resolver.Prepare(ctx, client.JobPreparationRequest{
-			SubmissionID:       input.SubmissionID,
-			ConversationHandle: input.ConversationHandle,
-			CallerIdentity:     &client.JobPreparationCallerIdentity{CallerKeyID: c.identity.CallerKeyID, AuthenticationPublic: c.identity.AuthenticationPublic},
-			ContentKeyID:       mustKeyID(state.ContentPublic),
-			ContentPublicKey:   state.ContentPublic,
-			Requirements:       requirements,
+			SubmissionID:         input.SubmissionID,
+			ConversationHandle:   input.ConversationHandle,
+			CallerIdentity:       &client.JobPreparationCallerIdentity{CallerKeyID: c.identity.CallerKeyID, AuthenticationPublic: c.identity.AuthenticationPublic},
+			ContentKeyID:         mustKeyID(state.ContentPublic),
+			ContentPublicKey:     state.ContentPublic,
+			Requirements:         requirements,
+			ImageRoutingManifest: input.ImageRoutingManifest,
 		})
 		if e != nil {
 			return client.EncryptedSubmissionOutput{}, e
@@ -208,23 +234,91 @@ func (c *Caller) EncryptSubmission(ctx context.Context, input client.EncryptedSu
 	defer zeroBytes(seed)
 	callerSigned := RecipientRecord{callerRecord, Encode(signEd25519(seed, callerBytes))}
 	var bridgeRecord map[string]any
-	if err = json.Unmarshal([]byte(prep.SignedRecord), &bridgeRecord); err != nil {
-		return client.EncryptedSubmissionOutput{}, errors.New("schema-4 signed Bridge record is invalid")
-	}
-	records := []RecipientRecord{callerSigned, {bridgeRecord, prep.SignedRecordSignature}}
-	scope := Scope{prep.DeploymentID, prep.AccountID, c.identity.CallerKeyID, prep.ConversationID}
-	for i, r := range records {
-		if err = VerifyRecipient(r, scope); err != nil {
-			return client.EncryptedSubmissionOutput{}, fmt.Errorf("schema-4 recipient %d invalid: %w", i, err)
+	if e := json.Unmarshal([]byte(prep.SignedRecord), &bridgeRecord); e != nil {
+		if len(prep.Recipients) == 0 {
+			return client.EncryptedSubmissionOutput{}, errors.New("schema-4 signed Bridge record is invalid")
 		}
 	}
-	if prep.BridgeID != bridgeRecord["identity_id"] || bridgeRecord["kind"] != "bridge" {
+	records := []RecipientRecord{callerSigned}
+	if len(prep.Recipients) > 0 {
+		for _, row := range prep.Recipients {
+			if input.Requirements.TargetBridgeID != "" && row.BridgeID != input.Requirements.TargetBridgeID {
+				continue
+			}
+			if len(input.ImageRecipients) > 0 && !contains(input.ImageRecipients, row.BridgeID) && !row.Eligible {
+				continue
+			}
+			var rec map[string]any
+			if e := json.Unmarshal([]byte(row.SignedRecord), &rec); e != nil {
+				return client.EncryptedSubmissionOutput{}, e
+			}
+			if rec["identity_id"] != row.BridgeID {
+				return client.EncryptedSubmissionOutput{}, errors.New("signed Bridge differs from preparation")
+			}
+			records = append(records, RecipientRecord{rec, row.SignedRecordSignature})
+			if row.BridgeID == prep.BridgeID {
+				bridgeRecord = rec
+			}
+		}
+	} else {
+		records = append(records, RecipientRecord{bridgeRecord, prep.SignedRecordSignature})
+	}
+	if bridgeRecord == nil || prep.BridgeID != bridgeRecord["identity_id"] || bridgeRecord["kind"] != "bridge" {
 		return client.EncryptedSubmissionOutput{}, errors.New("the signed Bridge record differs from preparation")
+	}
+	scope := Scope{prep.DeploymentID, prep.AccountID, c.identity.CallerKeyID, prep.ConversationID}
+	for i, r := range records {
+		if e := VerifyRecipient(r, scope); e != nil {
+			return client.EncryptedSubmissionOutput{}, fmt.Errorf("schema-4 recipient %d invalid: %w", i, e)
+		}
 	}
 	if bridge != nil && (bridge.DecryptionPublic != bridgeRecord["content_public"] || bridge.DecryptionKeyID != bridgeRecord["content_key_id"] || bridge.AuthenticationPublic != bridgeRecord["authentication_public"] || bridge.AuthenticationKeyID != bridgeRecord["authentication_key_id"]) {
 		return client.EncryptedSubmissionOutput{}, errors.New("the signed Bridge record differs from capability discovery")
 	}
-	message, err := SealMessage(scope, *prep, records, c.identity.AuthenticationPrivate, c.identity.SigningPrivate, input.Content)
+	if input.ImageRoutingManifest != nil || input.ProtectedImageBinding != nil {
+		if raw, exists, e := c.store.Get(ctx, "schema4.image."+input.SubmissionID); e != nil {
+			return client.EncryptedSubmissionOutput{}, e
+		} else if exists {
+			var stored client.PreparedImages
+			if json.Unmarshal([]byte(raw), &stored) != nil {
+				return client.EncryptedSubmissionOutput{}, errors.New("invalid protected image state")
+			}
+			if input.ImageRoutingManifest == nil {
+				return client.EncryptedSubmissionOutput{}, errors.New("attachment_binding_invalid")
+			}
+			h, _ := imageHash(*input.ImageRoutingManifest)
+			if h != stored.Binding.ClearManifestSHA256 {
+				return client.EncryptedSubmissionOutput{}, errors.New("attachment_binding_invalid")
+			}
+			if input.ProtectedImageBinding != nil {
+				given, _ := HashJSON(input.ProtectedImageBinding)
+				saved, _ := HashJSON(stored.Binding)
+				if given != saved {
+					return client.EncryptedSubmissionOutput{}, errors.New("attachment_binding_invalid")
+				}
+			}
+		}
+		if input.ImageRoutingManifest == nil || input.ProtectedImageBinding == nil {
+			return client.EncryptedSubmissionOutput{}, errors.New("attachment_binding_invalid")
+		}
+		if e := validateImageBinding(*input.ProtectedImageBinding); e != nil {
+			return client.EncryptedSubmissionOutput{}, e
+		}
+		h, e := imageHash(*input.ImageRoutingManifest)
+		if e != nil || h != input.ProtectedImageBinding.ClearManifestSHA256 {
+			return client.EncryptedSubmissionOutput{}, errors.New("attachment_binding_invalid")
+		}
+		snapshot, e := SnapshotHash(records)
+		if e != nil {
+			return client.EncryptedSubmissionOutput{}, e
+		}
+		for _, a := range input.ImageRoutingManifest.Attachments {
+			if a.RecipientSetHash != snapshot {
+				return client.EncryptedSubmissionOutput{}, errors.New("recipient_scope_invalid")
+			}
+		}
+	}
+	message, err := SealMessage(scope, *prep, records, c.identity.AuthenticationPrivate, c.identity.SigningPrivate, input.Content, input.ProtectedImageBinding)
 	if err != nil {
 		return client.EncryptedSubmissionOutput{}, err
 	}
@@ -237,6 +331,9 @@ func (c *Caller) EncryptSubmission(ctx context.Context, input client.EncryptedSu
 		admissionRows = append(admissionRows, admissionRecipient(r))
 	}
 	admission := map[string]any{"schema_version": SchemaVersion, "preparation_id": prep.PreparationID, "recipient_set_hash": snapshot, "recipients": admissionRows, "message": message}
+	if input.ImageRoutingManifest != nil {
+		admission["image_routing_manifest"] = input.ImageRoutingManifest
+	}
 	admissionBytes, err := json.Marshal(admission)
 	if err != nil {
 		return client.EncryptedSubmissionOutput{}, err
@@ -249,6 +346,13 @@ func (c *Caller) EncryptSubmission(ctx context.Context, input client.EncryptedSu
 	state.Records = records
 	state.PromptHead = head
 	state.Ciphertext = Encode(admissionBytes)
+	if input.ImageRoutingManifest != nil {
+		state.ImageManifestHash, _ = imageHash(*input.ImageRoutingManifest)
+		state.ImageChat = true
+		if input.ProtectedImageBinding != nil {
+			state.ImageBindingHash, _ = HashJSON(input.ProtectedImageBinding)
+		}
+	}
 	if err = c.write(ctx, subKey, state); err != nil {
 		return client.EncryptedSubmissionOutput{}, err
 	}
@@ -315,7 +419,7 @@ func (c *Caller) DecryptResult(ctx context.Context, result client.EncryptedResul
 	if err != nil {
 		return "", err
 	}
-	conversation := storedConversation{SchemaVersion, prep.ConversationID, settled, prep.CompletionSequence + 1, state.ContentPrivate, state.ContentPublic, prep.BridgeID, prep.SignedRecord, prep.SignedRecordSignature}
+	conversation := storedConversation{Version: SchemaVersion, ConversationID: prep.ConversationID, SettledHead: settled, NextSequence: prep.CompletionSequence + 1, CallerContentPrivate: state.ContentPrivate, CallerContentPublic: state.ContentPublic, BridgeID: prep.BridgeID, SignedRecord: prep.SignedRecord, SignedRecordSignature: prep.SignedRecordSignature, ImageChat: state.ImageChat || prep.Recipients != nil}
 	return output, c.settleConversation(ctx, conversation)
 }
 func (c *Caller) acquire(ctx context.Context) error {
@@ -358,6 +462,9 @@ func (c *Caller) settleConversation(ctx context.Context, state storedConversatio
 					current.SignedRecord != state.SignedRecord ||
 					current.SignedRecordSignature != state.SignedRecordSignature {
 					return errors.New("the protected schema-4 conversation state is invalid or belongs to a different identity")
+				}
+				if current.ImageChat && !state.ImageChat {
+					state.ImageChat = true
 				}
 				if current.NextSequence >= state.NextSequence {
 					if current.NextSequence == state.NextSequence && current.SettledHead != state.SettledHead {
@@ -409,9 +516,101 @@ func (c *Caller) ForgetJob(ctx context.Context, job string) error {
 	if err = c.store.Delete(ctx, submissionKey(id)); err != nil {
 		return err
 	}
+	if err = c.store.Delete(ctx, "schema4.image."+id); err != nil {
+		return err
+	}
 	return c.store.Delete(ctx, jobKey(job))
 }
 
+func (c *Caller) IsImageConversation(ctx context.Context, handle string) (bool, error) {
+	v, found, e := c.store.Get(ctx, conversationKey(handle))
+	if e != nil || !found {
+		return false, e
+	}
+	var state storedConversation
+	if e = json.Unmarshal([]byte(v), &state); e != nil {
+		return false, e
+	}
+	return state.ImageChat, nil
+}
+func (c *Caller) ReserveImage(ctx context.Context, id string, requirements client.JobRequirements, handle, prompt string) (client.JobPreparation, error) {
+	if e := c.acquire(ctx); e != nil {
+		return client.JobPreparation{}, e
+	}
+	defer c.release()
+	key := submissionKey(id)
+	var state storedSubmission
+	raw, found, e := c.store.Get(ctx, key)
+	if e != nil {
+		return client.JobPreparation{}, e
+	}
+	existing := found
+	if found {
+		if json.Unmarshal([]byte(raw), &state) != nil {
+			return client.JobPreparation{}, errors.New("invalid protected preparation")
+		}
+		if state.Preparation != nil {
+			return *state.Preparation, nil
+		}
+	}
+	var prior *storedConversation
+	if handle != "" {
+		raw, found, e = c.store.Get(ctx, conversationKey(handle))
+		if e != nil {
+			return client.JobPreparation{}, e
+		}
+		if found {
+			prior = &storedConversation{}
+			if json.Unmarshal([]byte(raw), prior) != nil {
+				return client.JobPreparation{}, errors.New("invalid protected conversation")
+			}
+		}
+		if e = validateConversation(prior, handle); e != nil {
+			return client.JobPreparation{}, e
+		}
+	}
+	if !existing {
+		state.Version = SchemaVersion
+		state.IntentHash, e = HashJSON(intent(client.EncryptedSubmissionInput{SubmissionID: id, ConversationHandle: handle, CallerKeyID: c.identity.CallerKeyID, Content: prompt, MaxOutputTokens: 2048, Requirements: requirements}))
+		if e != nil {
+			return client.JobPreparation{}, e
+		}
+		if prior == nil {
+			pair, e := GenerateX25519()
+			if e != nil {
+				return client.JobPreparation{}, e
+			}
+			state.ContentPrivate = Encode(pair.Private)
+			state.ContentPublic = Encode(pair.Public)
+		} else {
+			state.ContentPrivate = prior.CallerContentPrivate
+			state.ContentPublic = prior.CallerContentPublic
+		}
+		if e = c.write(ctx, key, state); e != nil {
+			return client.JobPreparation{}, e
+		}
+	}
+	var bridge *client.Capability
+	if handle == "" {
+		b, e := c.resolver.Resolve(ctx, client.EncryptedSubmissionInput{SubmissionID: id, CallerKeyID: c.identity.CallerKeyID, Content: prompt, MaxOutputTokens: 2048, Requirements: requirements})
+		if e != nil {
+			return client.JobPreparation{}, e
+		}
+		bridge = &b
+	}
+	prep, e := c.resolver.Prepare(ctx, client.JobPreparationRequest{SubmissionID: id, ConversationHandle: handle, CallerIdentity: &client.JobPreparationCallerIdentity{CallerKeyID: c.identity.CallerKeyID, AuthenticationPublic: c.identity.AuthenticationPublic}, ContentKeyID: mustKeyID(state.ContentPublic), ContentPublicKey: state.ContentPublic, Requirements: requirements})
+	if e != nil {
+		return client.JobPreparation{}, e
+	}
+	if e = c.validatePreparation(client.EncryptedSubmissionInput{SubmissionID: id, ConversationHandle: handle, Requirements: requirements}, prior, state, bridge, prep); e != nil {
+		return client.JobPreparation{}, e
+	}
+	state.Preparation = &prep
+	if e = c.write(ctx, key, state); e != nil {
+		return client.JobPreparation{}, e
+	}
+	return prep, nil
+}
 func (c *Caller) validatePreparation(input client.EncryptedSubmissionInput, prior *storedConversation, state storedSubmission, bridge *client.Capability, p client.JobPreparation) error {
 	conversation := input.SubmissionID
 	if input.ConversationHandle != "" {
@@ -426,10 +625,24 @@ func (c *Caller) validatePreparation(input client.EncryptedSubmissionInput, prio
 		genesis, _ := HashJSON(map[string]any{"domain": "kliques-conversation-slice-genesis-v1", "deployment_id": p.DeploymentID, "account_id": p.AccountID, "caller_id": c.identity.CallerKeyID, "conversation_id": p.ConversationID})
 		expectedHead = genesis
 	}
-	if p.SchemaVersion != SchemaVersion || p.AccountID != c.resolver.AccountID() || p.ConversationID != conversation || p.PreparationID != input.SubmissionID || p.PromptSequence != sequence || p.CompletionSequence != sequence+1 || p.ExpectedPriorHead != expectedHead || (bridge != nil && (bridge.BridgeID != p.BridgeID || bridge.SignedRecord != p.SignedRecord || bridge.SignedRecordSignature != p.SignedRecordSignature)) || (prior != nil && (prior.BridgeID != p.BridgeID || prior.SignedRecord != p.SignedRecord || prior.SignedRecordSignature != p.SignedRecordSignature)) {
+	if prior != nil && prior.ImageChat && input.Requirements.Operation != "image-chat" {
+		return errors.New("this conversation requires image-chat")
+	}
+	if input.Requirements.Operation == "image-chat" && len(p.Recipients) > 0 && input.Requirements.TargetBridgeID != "" && !imageTarget(p.Recipients, input.Requirements.TargetBridgeID) {
+		return errors.New("no eligible frozen Bridge")
+	}
+	if p.SchemaVersion != SchemaVersion || p.AccountID != c.resolver.AccountID() || p.ConversationID != conversation || p.PreparationID != input.SubmissionID || p.PromptSequence != sequence || p.CompletionSequence != sequence+1 || p.ExpectedPriorHead != expectedHead || (bridge != nil && (bridge.BridgeID != p.BridgeID || (len(p.Recipients) == 0 && (bridge.SignedRecord != p.SignedRecord || bridge.SignedRecordSignature != p.SignedRecordSignature)))) || (prior != nil && (prior.BridgeID != p.BridgeID || prior.SignedRecord != p.SignedRecord || prior.SignedRecordSignature != p.SignedRecordSignature)) {
 		return errors.New("schema-4 preparation does not match this Caller, Bridge and submission")
 	}
 	return nil
+}
+func imageTarget(rows []client.PreparationRecipient, id string) bool {
+	for _, r := range rows {
+		if r.BridgeID == id && r.Eligible {
+			return true
+		}
+	}
+	return false
 }
 func (c *Caller) callerRecord(scope Scope, contentPublic string) map[string]any {
 	return map[string]any{"domain": "kliques-conversation-slice-recipient-v1", "deployment_id": scope.DeploymentID, "account_id": scope.AccountID, "caller_id": scope.CallerID, "conversation_id": scope.ConversationID, "identity_id": c.identity.CallerKeyID, "kind": "caller", "version": 1, "signing_public": c.identity.SigningPublic, "signing_key_id": c.identity.SigningKeyID, "authentication_public": c.identity.AuthenticationPublic, "authentication_key_id": c.identity.CallerKeyID, "content_public": contentPublic, "content_key_id": mustKeyID(contentPublic)}
@@ -449,6 +662,12 @@ func validateConversation(v *storedConversation, handle string) error {
 }
 func intent(v client.EncryptedSubmissionInput) map[string]any {
 	x := map[string]any{"submission_id": v.SubmissionID, "content": v.Content, "max_output_tokens": v.MaxOutputTokens, "caller_key_id": v.CallerKeyID, "requirements": v.Requirements}
+	if v.Requirements.Operation == "image-chat" {
+		if v.ConversationHandle != "" {
+			x["conversation_handle"] = v.ConversationHandle
+		}
+		return x
+	}
 	if v.ConversationHandle != "" {
 		x["conversation_handle"] = v.ConversationHandle
 	}

@@ -26,9 +26,11 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stdout, `Usage: kliques-reference <command> [argument...]
 Commands:
   init                         Generate and protect Caller identity
-  capabilities                 List safe eligible text capabilities
+  capabilities                 List safe eligible text and image capabilities
   prove <enrollment-id>        Optional legacy Caller enrollment proof
   submit <prompt>              Encrypt, submit, poll, and decrypt one job
+  image <path> <prompt>        Submit one image and decrypt text; repeat --image for up to four
+  continue <handle> <prompt>   Continue a vision-required conversation with text
   status <job-id>              Retrieve the current job status without submission
   result <job-id>              Retrieve and decrypt a result without submission
   cancel <job-id>              Request cancellation of an existing job
@@ -70,6 +72,8 @@ Environment: KLIQUES_STORE_PASSPHRASE, KLIQUES_STORE_PATH, KLIQUES_API_ORIGIN, K
 		return prove(ctx, protected, args[1], stdout, stderr)
 	case "submit":
 		return submit(ctx, protected, args[1:], stdout, stderr)
+	case "image", "continue":
+		return imageCommand(ctx, protected, args, stdout, stderr)
 	case "status":
 		return status(ctx, protected, args[1], stdout)
 	case "result":
@@ -149,7 +153,7 @@ func capabilities(ctx context.Context, s *store.EncryptedFile, stdout io.Writer)
 	}
 	rows := []map[string]any{}
 	for _, cap := range response.Capabilities {
-		if cap.JobProtocolVersion == kcrypto.SchemaVersion && contains(cap.InputModalities, "text") && contains(cap.OutputModalities, "text") {
+		if cap.JobProtocolVersion == kcrypto.SchemaVersion && (cap.Operation == "chat" || cap.Operation == "image-chat") && contains(cap.InputModalities, "text") && contains(cap.OutputModalities, "text") {
 			rows = append(rows, map[string]any{"operation": cap.Operation, "bridge_id": cap.BridgeID, "model": cap.Model})
 		}
 	}
@@ -261,7 +265,7 @@ func newCallerClient(ctx context.Context, s *store.EncryptedFile) (*client.Clien
 	if err != nil {
 		return nil, nil, err
 	}
-	resolver := kcrypto.ResolverClient{Client: discovery, Account: account, BridgeID: os.Getenv("KLIQUES_BRIDGE_ID"), Operation: "chat"}
+	resolver := kcrypto.ResolverClient{Client: discovery, Account: account, BridgeID: os.Getenv("KLIQUES_BRIDGE_ID"), Operation: ""}
 	caller, err := kcrypto.NewCaller(identity, s, resolver)
 	if err != nil {
 		return nil, nil, err
@@ -347,4 +351,64 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func imageCommand(ctx context.Context, s *store.EncryptedFile, args []string, stdout, stderr io.Writer) error {
+	c, _, e := newCallerClient(ctx, s)
+	if e != nil {
+		return e
+	}
+	o := client.PlaintextSubmission{Requirements: client.JobRequirements{Operation: "image-chat", TargetBridgeID: os.Getenv("KLIQUES_BRIDGE_ID"), Capabilities: []string{"textInput", "imageInput", "textOutput"}}, MaxTransportRetries: 2, MaxRetryDuration: 30 * time.Second}
+	if args[0] == "continue" {
+		o.Requirements.TargetBridgeID = ""
+		if len(args) < 3 || !validJobID(args[1]) {
+			return errors.New("usage: kliques-reference continue <handle> <prompt>")
+		}
+		o.ConversationHandle = args[1]
+		o.Content = strings.Join(args[2:], " ")
+	} else {
+		if len(args) < 3 {
+			return errors.New("usage: kliques-reference image <path> <prompt>")
+		}
+		i := 1
+		for i < len(args) {
+			if args[i] == "--image" {
+				i++
+				if i >= len(args) {
+					return errors.New("--image requires a path")
+				}
+			} else if i > 1 {
+				break
+			}
+			b, e := os.ReadFile(args[i])
+			if e != nil {
+				return e
+			}
+			o.Images = append(o.Images, client.ImageInput{Bytes: b})
+			i++
+		}
+		if i >= len(args) {
+			return errors.New("provide a nonempty prompt")
+		}
+		o.Content = strings.Join(args[i:], " ")
+	}
+	if strings.TrimSpace(o.Content) == "" {
+		return errors.New("provide a nonempty prompt")
+	}
+	job, e := c.SubmitPlaintext(ctx, o)
+	if e != nil {
+		return e
+	}
+	shown := job.ConversationHandle
+	if shown == "" {
+		shown = job.SubmissionID
+	}
+	fmt.Fprintf(stderr, "Accepted job %s in conversation %s.\n", job.JobID, shown)
+	seconds, _ := strconv.Atoi(env("KLIQUES_TIMEOUT_SECONDS", "120"))
+	answer, e := c.WaitForDecryptedResult(ctx, job.JobID, client.WaitOptions{Timeout: time.Duration(seconds) * time.Second, MaximumPollDelay: 10 * time.Second})
+	if e != nil {
+		return e
+	}
+	fmt.Fprintln(stdout, answer)
+	return nil
 }

@@ -104,7 +104,7 @@ func TestContinuationRequiresValidFrozenState(t *testing.T) {
 	identity, _ := GenerateIdentity("continuation", "continuation")
 	store := &memoryStore{map[string]string{}}
 	conversation := "12345678-1234-1234-1234-000000000002"
-	state := storedConversation{SchemaVersion, conversation, "head", 3, "private", "public", "bridge-a", "record", "signature"}
+	state := storedConversation{Version: SchemaVersion, ConversationID: conversation, SettledHead: "head", NextSequence: 3, CallerContentPrivate: "private", CallerContentPublic: "public", BridgeID: "bridge-a", SignedRecord: "record", SignedRecordSignature: "signature"}
 	data, _ := json.Marshal(state)
 	store.values[conversationKey(conversation)] = string(data)
 	resolver := &testResolver{account: "synthetic-account"}

@@ -20,7 +20,7 @@ This is developer-preview quality. Schema downgrade is intentionally unavailable
 
 ## Requirements
 
-Go 1.26.12 or compatible. Dependencies and checksums are pinned in `go.mod`/`go.sum`. Cryptography uses the Go standard library plus Cloudflare CIRCL's reviewed RFC 9180 HPKE implementation and `x/crypto/pbkdf2`; the SDK does not implement cryptographic primitives. Cross-process protected-store locking uses the maintained, cross-platform `gofrs/flock` package.
+Go 1.26.12 or compatible. Image-chat is implemented for the `v0.0.2` candidate; that tag is not published. The published `v0.0.1` module does not include image input. Install the published module from [pkg.go.dev](https://pkg.go.dev/github.com/kliques/kliques-go@v0.0.1) with `go get github.com/kliques/kliques-go@v0.0.1`. Dependencies and checksums are pinned in `go.mod`/`go.sum`. Cryptography uses the Go standard library plus Cloudflare CIRCL's reviewed RFC 9180 HPKE implementation and `x/crypto/pbkdf2`; the SDK does not implement cryptographic primitives. Cross-process protected-store locking uses the maintained, cross-platform `gofrs/flock` package.
 
 ## Client
 
@@ -173,3 +173,35 @@ Set `KLIQUES_API_ORIGIN` to `https://api.kliques.com` (without `/external/v1`). 
 `package-smoke.sh` builds the reference and MCP commands twice with fresh Go build caches, `-trimpath`, `-buildvcs=false`, and a fixed offline environment. It rejects any byte-level or checksum-manifest difference between passes, smoke-tests both commands, and retains normalized module-graph, CycloneDX SBOM, target, and checksum evidence under `.build/release`. These are validation artifacts only; the workflow does not publish them.
 
 Tests include independent schema-4 fixture conformance, tamper rejection, Ed25519 verification, HPKE/interoperability round trips, immutable retries/replay, persisted-result recovery and historical/concurrent result reads, cancellation, polling bounds, continuation validation, encrypted store CAS/rotation/permissions, and MCP dispatch, Unicode framing, limits, idempotency, secure error, and race coverage. The repository fixture is read from `test/fixtures/conversation_phase0_interop.json` and is not copied or modified. `validate-local.sh` generates `.build/go-generated-schema4-vector.json` with `go run ./tests/interop generate <path>` and independently validates it, or any producer's standardized vector, with `go run ./tests/interop validate <path>`. All generated artifacts remain under `sdk/go`.
+
+## Image chat
+
+The optional `image-chat` operation accepts text plus 1–4 JPEG, PNG or WebP images and returns text. It requires an eligible frozen schema-4 Bridge with `textInput,imageInput,textOutput`; text-only `chat` is unchanged. Supported SDK implementation: this Go source; no publication or live external qualification is claimed here. The Go decoder fully decodes JPEG/PNG/WebP, strips EXIF (without converting formats or forwarding filenames), and bounds each sanitized input to 10 MiB, 8,192 pixels per edge and 40 MP. Aggregate ciphertext is limited to 40 MiB; the Server also limits active staged preparations to eight per Caller session.
+
+```go
+image, err := os.ReadFile("synthetic.png")
+if err != nil { return err }
+job, err := api.SubmitPlaintext(ctx, client.PlaintextSubmission{
+    Content: "Describe this image", Images: []client.ImageInput{{Bytes: image}},
+    Requirements: client.JobRequirements{Operation: "image-chat"},
+    MaxTransportRetries: 2, MaxRetryDuration: 30*time.Second,
+})
+if err != nil { return err }
+answer, err := api.WaitForDecryptedResult(ctx, job.JobID, client.WaitOptions{Timeout: 2*time.Minute})
+// Later, use the same protected Caller/store and conversation handle; no image is needed.
+followup, err := api.SubmitPlaintext(ctx, client.PlaintextSubmission{
+    ConversationHandle: job.ConversationHandle, Content: "What was in the image?",
+    Requirements: client.JobRequirements{Operation: "image-chat"},
+})
+```
+
+Use `StageAttachment` and `DeleteAttachment` for explicit attachment lifecycle operations; the high-level call stages all images before encrypted admission. Attachment ciphertext is encrypted once with AES-256-GCM and each eligible frozen Bridge receives an HPKE data-key wrap; raw images, nonces and keys are never sent as clear routing metadata. Preserve the submission ID, protected store and ciphertext on retries; a changed prompt or image must use a new submission. If admission observation times out, use `GetJob`/`GetDecryptedResult` with the accepted job ID, not a new logical submission. A vision-required conversation never silently downgrades or retargets. Check typed `client.APIError.Problem.Code` for errors such as `no_eligible_bridge`, `operation_not_released`, `attachment_limit_exceeded`, and `attachment_binding_invalid`.
+
+Runnable reference commands (local synthetic sample generation requires no credentials):
+
+```sh
+go run ./examples/image-chat fixture synthetic.png
+# With configured origin, API key, account and protected Caller:
+go run ./cmd/kliques-reference image synthetic.png "Describe the image"
+go run ./cmd/kliques-reference continue <conversation-handle> "What did it show?"
+```

@@ -148,7 +148,7 @@ func VerifyRecipient(recipient RecipientRecord, scope Scope) error {
 	}
 	return nil
 }
-func SealMessage(scope Scope, prep client.JobPreparation, records []RecipientRecord, authenticationPrivate, signingPrivate, plaintext string) (ProtectedMessage, error) {
+func SealMessage(scope Scope, prep client.JobPreparation, records []RecipientRecord, authenticationPrivate, signingPrivate, plaintext string, images ...*client.ProtectedImageBinding) (ProtectedMessage, error) {
 	var result ProtectedMessage
 	if len(records) == 0 {
 		return result, errors.New("at least one recipient is required")
@@ -184,6 +184,12 @@ func SealMessage(scope Scope, prep client.JobPreparation, records []RecipientRec
 	context["sender_key_id"] = records[0].Record["signing_key_id"]
 	context["recipient_set_hash"] = recipientHash
 	context["prior_head"] = prep.ExpectedPriorHead
+	if len(images) > 0 && images[0] != nil {
+		if err := validateImageBinding(*images[0]); err != nil {
+			return result, err
+		}
+		context["image_chat_binding"] = images[0]
+	}
 	dek := make([]byte, 32)
 	defer zeroBytes(dek)
 	nonce := make([]byte, 12)
@@ -251,7 +257,7 @@ func OpenMessage(message ProtectedMessage, records []RecipientRecord, scope Scop
 		return "", err
 	}
 	context, ok := raw.(map[string]any)
-	if !ok || len(context) != 16 {
+	if !ok || (len(context) != 16 && (len(context) != 17 || context["image_chat_binding"] == nil)) {
 		return "", errors.New("invalid schema-4 protected context")
 	}
 	canonicalContext, err := CanonicalJSON(context)

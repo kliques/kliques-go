@@ -28,7 +28,7 @@ const (
 
 	protocolVersion = "2025-06-18"
 	serverName      = "kliques-mcp"
-	serverVersion   = "0.1.0-preview.1"
+	serverVersion   = "0.0.1"
 )
 
 // Operations is the subset of the Kliques client used by the MCP adapter.

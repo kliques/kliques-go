@@ -35,6 +35,9 @@ func unmarshalXPublic(b []byte) (kem.PublicKey, error) {
 	return hpke.KEM_X25519_HKDF_SHA256.Scheme().UnmarshalBinaryPublicKey(b)
 }
 func HPKESeal(recipientPublic, senderPrivate, plaintext, aad []byte) (enc, ciphertext []byte, err error) {
+	return hpkeSealInfo(recipientPublic, senderPrivate, plaintext, hpkeInfo, aad)
+}
+func hpkeSealInfo(recipientPublic, senderPrivate, plaintext, info, aad []byte) (enc, ciphertext []byte, err error) {
 	if len(recipientPublic) != 32 || len(senderPrivate) != 32 {
 		return nil, nil, errors.New("invalid X25519 key length")
 	}
@@ -46,7 +49,7 @@ func HPKESeal(recipientPublic, senderPrivate, plaintext, aad []byte) (enc, ciphe
 	if err != nil {
 		return nil, nil, err
 	}
-	sender, err := hpkeSuite.NewSender(pk, hpkeInfo)
+	sender, err := hpkeSuite.NewSender(pk, info)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -58,6 +61,9 @@ func HPKESeal(recipientPublic, senderPrivate, plaintext, aad []byte) (enc, ciphe
 	return
 }
 func HPKEOpen(recipientPrivate, senderPublic, enc, ciphertext, aad []byte) ([]byte, error) {
+	return hpkeOpenInfo(recipientPrivate, senderPublic, enc, ciphertext, hpkeInfo, aad)
+}
+func hpkeOpenInfo(recipientPrivate, senderPublic, enc, ciphertext, info, aad []byte) ([]byte, error) {
 	if len(recipientPrivate) != 32 || len(senderPublic) != 32 {
 		return nil, errors.New("invalid X25519 key length")
 	}
@@ -69,7 +75,7 @@ func HPKEOpen(recipientPrivate, senderPublic, enc, ciphertext, aad []byte) ([]by
 	if err != nil {
 		return nil, err
 	}
-	receiver, err := hpkeSuite.NewReceiver(sk, hpkeInfo)
+	receiver, err := hpkeSuite.NewReceiver(sk, info)
 	if err != nil {
 		return nil, err
 	}

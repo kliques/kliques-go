@@ -155,9 +155,26 @@ func (c *Client) Submit(ctx context.Context, options SubmitOptions) (JobView, er
 }
 
 func (c *Client) SubmitPlaintext(ctx context.Context, options PlaintextSubmission) (JobView, error) {
+	if len(options.Images) > 0 {
+		return c.submitImages(ctx, options)
+	}
 	crypto, err := c.requireCrypto()
 	if err != nil {
 		return JobView{}, err
+	}
+	if options.ConversationHandle != "" {
+		if vision, ok := crypto.(interface {
+			IsImageConversation(context.Context, string) (bool, error)
+		}); ok {
+			image, e := vision.IsImageConversation(ctx, options.ConversationHandle)
+			if e != nil {
+				return JobView{}, e
+			}
+			if image {
+				options.Requirements.Operation = "image-chat"
+				options.Requirements.Capabilities = []string{"textInput", "imageInput", "textOutput"}
+			}
+		}
 	}
 	if crypto.GenerationPolicy() == "bridge" && (options.Instructions != nil || options.MaxOutputTokens != 0) {
 		return JobView{}, errors.New("schema-4 generation policy is configured at the Bridge; per-job overrides are unavailable")
@@ -169,7 +186,7 @@ func (c *Client) SubmitPlaintext(ctx context.Context, options PlaintextSubmissio
 	if maxTokens == 0 {
 		maxTokens = 2048
 	}
-	sealed, err := crypto.EncryptSubmission(ctx, EncryptedSubmissionInput{options.SubmissionID, options.ConversationHandle, crypto.Identity().CallerKeyID, options.Content, options.Instructions, maxTokens, options.Requirements})
+	sealed, err := crypto.EncryptSubmission(ctx, EncryptedSubmissionInput{SubmissionID: options.SubmissionID, ConversationHandle: options.ConversationHandle, CallerKeyID: crypto.Identity().CallerKeyID, Content: options.Content, Instructions: options.Instructions, MaxOutputTokens: maxTokens, Requirements: options.Requirements})
 	if err != nil {
 		return JobView{}, err
 	}
@@ -455,7 +472,7 @@ func validateResponse(output any) error {
 			return errors.New("job view is incomplete or invalid")
 		}
 	case *JobPreparation:
-		if value.SchemaVersion != SchemaVersion || value.DeploymentID == "" || value.AccountID == "" || !validUUID(value.ConversationID) || !validUUID(value.PreparationID) || value.PromptMessageID == "" || value.CompletionMessageID == "" || value.PromptSequence < 1 || value.CompletionSequence != value.PromptSequence+1 || value.ExpectedPriorHead == "" || value.BridgeID == "" || value.SignedRecord == "" || value.SignedRecordSignature == "" {
+		if value.SchemaVersion != SchemaVersion || value.DeploymentID == "" || value.AccountID == "" || !validUUID(value.ConversationID) || !validUUID(value.PreparationID) || value.PromptMessageID == "" || value.CompletionMessageID == "" || value.PromptSequence < 1 || value.CompletionSequence != value.PromptSequence+1 || value.ExpectedPriorHead == "" || value.BridgeID == "" || (len(value.Recipients) == 0 && (value.SignedRecord == "" || value.SignedRecordSignature == "")) {
 			return errors.New("schema-4 preparation is incomplete or invalid")
 		}
 	case *EncryptedResult:
