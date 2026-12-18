@@ -5,7 +5,7 @@ description: Development and usage guidance for the Kliques Go schema-4 preview 
 
 ## Overview
 
-First-party Go SDK for the Kliques schema-4 external API. It provides a context-aware REST client, typed protocol errors, immutable schema-4 admission, Ed25519 signing, RFC 9180 HPKE Auth (X25519/HKDF-SHA256/AES-256-GCM), AES-GCM conversation protection, continuation/replay state, and an encrypted protected store.
+First-party Go SDK for the Kliques external API. It provides a context-aware REST client, typed protocol errors, immutable schema-4 admission, Ed25519 signing, RFC 9180 HPKE Auth (X25519/HKDF-SHA256/AES-256-GCM), AES-GCM conversation protection, continuation/replay state, and an encrypted protected store.
 
 This is developer-preview quality. Schema downgrade is intentionally unavailable.
 
